@@ -8,7 +8,7 @@ plugins {
     alias(libs.plugins.google.devtools.ksp)
 }
 
-val appVersionName = "2.4.0"
+val appVersionName = "2.5.0"
 
 
 base {
@@ -20,10 +20,10 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.ray.flowmeter"
+        applicationId = "com.ayports.flowbytes"
         minSdk = 29
         targetSdk = 37
-        versionCode = 42
+        versionCode = 43
         versionName = appVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

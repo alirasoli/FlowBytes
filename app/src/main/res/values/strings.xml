@@ -31,6 +31,7 @@
     <string name="label_download">Download</string>
     <string name="label_upload">Upload</string>
     <string name="label_this_month">This Month</string>
+    <string name="label_this_year">This Year</string>
     <string name="label_usage_breakdown">Weekly Activity</string>
     <string name="label_mobile">Mobile</string>
     <string name="label_wifi">Wi-Fi</string>
@@ -42,7 +43,9 @@
     <!-- App Usage Screen -->
     <string name="filter_daily">Daily</string>
     <string name="filter_monthly">Monthly</string>
+    <string name="filter_yearly">Yearly</string>
     <string name="filter_custom">Custom</string>
+    <string name="filter_eternity">Eternity</string>
     <string name="filter_mobile_wifi">Mobile &amp; Wi-Fi</string>
     <string name="filter_mobile_only">Mobile Only</string>
     <string name="filter_wifi_only">Wi-Fi Only</string>

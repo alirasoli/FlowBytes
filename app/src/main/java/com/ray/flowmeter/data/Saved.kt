@@ -15,13 +15,17 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -100,14 +104,82 @@ interface AppLimitDao {
     suspend fun getAppLimit(packageName: String): AppLimit?
 }
 
-@Database(entities = [AppAlert::class, AppLimit::class], version = 8, exportSchema = false)
+@Entity(
+    tableName = "daily_app_usage",
+    primaryKeys = ["epochDay", "uid"],
+    indices = [Index(value = ["epochDay"])]
+)
+data class DailyAppUsage(
+    val epochDay: Long,
+    val uid: Int,
+    val packageName: String,
+    val appName: String,
+    val isSystem: Boolean = false,
+    val isProcess: Boolean = false,
+    val wifiRx: Long = 0L,
+    val wifiTx: Long = 0L,
+    val cellRx: Long = 0L,
+    val cellTx: Long = 0L,
+)
+
+@Dao
+interface DailyAppUsageDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(rows: List<DailyAppUsage>)
+
+    @Query("DELETE FROM daily_app_usage WHERE epochDay = :epochDay")
+    suspend fun deleteForDay(epochDay: Long)
+
+    @Transaction
+    suspend fun replaceDay(epochDay: Long, rows: List<DailyAppUsage>) {
+        deleteForDay(epochDay)
+        insertAll(rows)
+    }
+
+    @Query("SELECT * FROM daily_app_usage WHERE epochDay BETWEEN :startDay AND :endDay")
+    suspend fun getRange(startDay: Long, endDay: Long): List<DailyAppUsage>
+
+    @Query("SELECT MAX(epochDay) FROM daily_app_usage")
+    suspend fun maxEpochDay(): Long?
+
+    @Query("SELECT MIN(epochDay) FROM daily_app_usage")
+    suspend fun minEpochDay(): Long?
+
+    @Query("DELETE FROM daily_app_usage")
+    suspend fun deleteAll()
+}
+
+@Database(
+    entities = [AppAlert::class, AppLimit::class, DailyAppUsage::class],
+    version = 9,
+    exportSchema = false
+)
 abstract class FlowMeterDatabase : RoomDatabase() {
     abstract fun appAlertDao(): AppAlertDao
     abstract fun appLimitDao(): AppLimitDao
+    abstract fun dailyAppUsageDao(): DailyAppUsageDao
 
     companion object {
         @Volatile
         private var INSTANCE: FlowMeterDatabase? = null
+
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `daily_app_usage` (" +
+                        "`epochDay` INTEGER NOT NULL, `uid` INTEGER NOT NULL, " +
+                        "`packageName` TEXT NOT NULL, `appName` TEXT NOT NULL, " +
+                        "`isSystem` INTEGER NOT NULL, `isProcess` INTEGER NOT NULL, " +
+                        "`wifiRx` INTEGER NOT NULL, `wifiTx` INTEGER NOT NULL, " +
+                        "`cellRx` INTEGER NOT NULL, `cellTx` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`epochDay`, `uid`))"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_daily_app_usage_epochDay` " +
+                        "ON `daily_app_usage` (`epochDay`)"
+                )
+            }
+        }
 
         fun getDatabase(context: Context): FlowMeterDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -116,6 +188,7 @@ abstract class FlowMeterDatabase : RoomDatabase() {
                     FlowMeterDatabase::class.java,
                     "flowmeter_database"
                 )
+                    .addMigrations(MIGRATION_8_9)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                 INSTANCE = instance

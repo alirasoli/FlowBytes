@@ -70,16 +70,21 @@ fun AppUsageScreen(
 
     val dayFilterLabel = stringResource(R.string.filter_daily)
     val monthFilterLabel = stringResource(R.string.filter_monthly)
+    val yearFilterLabel = stringResource(R.string.filter_yearly)
     val customFilterLabel = stringResource(R.string.filter_custom)
+    val eternityFilterLabel = stringResource(R.string.filter_eternity)
 
     val savedTimeFilter by viewModel.timeFilter.collectAsState()
     val timeFilter = when (savedTimeFilter) {
         "month" -> monthFilterLabel
+        "year" -> yearFilterLabel
         "custom" -> customFilterLabel
+        "total" -> eternityFilterLabel
         else -> dayFilterLabel
     }
+    val supportsDateNavigation = savedTimeFilter == "day" || savedTimeFilter == "month"
     val (showTimeDropdown, setShowTimeDropdown) = remember { mutableStateOf(value = false) }
-    val timeOptions = listOf(dayFilterLabel, monthFilterLabel, customFilterLabel)
+    val timeOptions = listOf(dayFilterLabel, monthFilterLabel, yearFilterLabel, customFilterLabel, eternityFilterLabel)
 
     val mobileWifiFilterLabel = stringResource(R.string.filter_mobile_wifi)
     val mobileOnlyFilterLabel = stringResource(R.string.filter_mobile_only)
@@ -517,18 +522,19 @@ fun AppUsageScreen(
                     ) { filter ->
                         val storeValue = when (filter) {
                             monthFilterLabel -> "month"
+                            yearFilterLabel -> "year"
                             customFilterLabel -> "custom"
+                            eternityFilterLabel -> "total"
                             else -> "day"
                         }
                         viewModel.setTimeFilter(storeValue)
-                        if (filter != customFilterLabel) {
-                            if (filter == monthFilterLabel) {
-                                viewModel.updateToThisMonth()
-                            } else {
-                                viewModel.loadAppUsageForDate(System.currentTimeMillis())
+                        when (filter) {
+                            customFilterLabel -> setShowDateRangePicker(true)
+                            monthFilterLabel -> viewModel.updateToThisMonth()
+                            dayFilterLabel -> viewModel.loadAppUsageForDate(System.currentTimeMillis())
+                            else -> {
+                                // Yearly and Eternity reload via the time filter flow.
                             }
-                        } else {
-                            setShowDateRangePicker(true)
                         }
                     }
 
@@ -553,7 +559,7 @@ fun AppUsageScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (timeFilter != customFilterLabel) {
+                    if (supportsDateNavigation) {
                         IconButton(onClick = { viewModel.moveDate(backwards = true) }) {
                             Icon(
                                 Icons.Default.ChevronLeft,
@@ -566,19 +572,22 @@ fun AppUsageScreen(
                     }
 
                     val displayedDateText = viewModel.selectedDateString.ifBlank {
-                        if (timeFilter == monthFilterLabel) {
-                            val now = Calendar.getInstance()
-                            if (
-                                (currentViewDate[Calendar.YEAR] == now[Calendar.YEAR]) &&
-                                (currentViewDate[Calendar.MONTH] == now[Calendar.MONTH])
-                            ) {
-                                stringResource(R.string.label_this_month)
-                            } else {
-                                SimpleDateFormat("MMMM yyyy", locale)
-                                    .format(currentViewDate.time)
+                        when (timeFilter) {
+                            monthFilterLabel -> {
+                                val now = Calendar.getInstance()
+                                if (
+                                    (currentViewDate[Calendar.YEAR] == now[Calendar.YEAR]) &&
+                                    (currentViewDate[Calendar.MONTH] == now[Calendar.MONTH])
+                                ) {
+                                    stringResource(R.string.label_this_month)
+                                } else {
+                                    SimpleDateFormat("MMMM yyyy", locale)
+                                        .format(currentViewDate.time)
+                                }
                             }
-                        } else {
-                            stringResource(R.string.label_today)
+                            yearFilterLabel -> stringResource(R.string.label_this_year)
+                            eternityFilterLabel -> eternityFilterLabel
+                            else -> stringResource(R.string.label_today)
                         }
                     }
 
@@ -588,15 +597,17 @@ fun AppUsageScreen(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.bounceClick {
-                            when (timeFilter) {
-                                monthFilterLabel -> setShowMonthPicker(true)
-                                customFilterLabel -> setShowDateRangePicker(true)
-                                else -> setShowDatePicker(true)
+                            if (supportsDateNavigation) {
+                                when (timeFilter) {
+                                    monthFilterLabel -> setShowMonthPicker(true)
+                                    customFilterLabel -> setShowDateRangePicker(true)
+                                    else -> setShowDatePicker(true)
+                                }
                             }
                         }
                     )
 
-                    if (timeFilter != customFilterLabel) {
+                    if (supportsDateNavigation) {
                         val now = Calendar.getInstance()
                         val isForwardDisabled = if (timeFilter == monthFilterLabel) {
                             (currentViewDate[Calendar.YEAR] >= now[Calendar.YEAR]) &&

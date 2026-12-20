@@ -40,6 +40,8 @@ Stay in control of your data by downloading FlowBytes from your preferred source
 *   **App Blocking:** Advanced network control using Android's **VPN Service** to automatically restrict internet access for applications that reach their limit.
 *   **High Data Alerts:** Detects sustained high-traffic spikes and background data leaks with customizable speed and duration thresholds.
 *   **Weekly Activity Charts:** Visualize your data consumption with high-precision charts supporting **Soft-Scaling** and filtering by Combined, Wi-Fi, or Mobile data.
+*   **Forever Usage History:** Automatically snapshots completed days of per-app Wi-Fi and mobile traffic into a local database, preserving your usage history beyond Android's 90-day NetworkStats retention window.
+*   **Yearly & Eternity Filters:** Browse per-app and total data usage for the current year, or across your entire recorded history with the **Eternity** filter, alongside the existing Daily, Monthly, and Custom range filters.
 *   **Usage Insight & Forecast:** Get projected data consumption forecasts based on your current habits to stay ahead of your daily limits.
 *   **Comprehensive Data Plans:** Set flexible **Daily, Monthly, and Custom Period Plans** globally or configure granular **App Limits** for specific applications.
 *   **Alerts History:** Track all limit breaches and high-traffic detections in a filterable history log with categorized alerts.
@@ -66,7 +68,8 @@ FlowBytes is built using modern Android standards with a focus on performance an
 *   **Background Processing:** Robust `ForegroundService` ensuring continuous monitoring with minimal battery impact and system-wide visibility.
 *   **Home Screen Integration:** Lightweight background widget updates using `AppWidgetProvider` for live speed, usage stats, and data limit progress.
 *   **Reactive UI:** Built entirely with **Jetpack Compose** following **MVVM** architecture, utilizing Kotlin Coroutines and StateFlow for seamless data updates.
-*   **Data Persistence:** Atomic storage of usage history and configuration using **Room Database** and **Jetpack DataStore**.
+*   **Data Persistence:** Atomic storage of usage history (including daily per-app traffic snapshots) and configuration using **Room Database** and **Jetpack DataStore**.
+*   **Usage History Snapshots:** A daily **WorkManager** job captures per-app Wi-Fi/mobile usage from `NetworkStatsManager` into Room, backfilling any missed days still available within the system retention window.
 *   **Custom Rendering:** Dynamic notification icons and status bar indicators rendered via `Canvas` API for sharp, real-time speed display.
 
 ---

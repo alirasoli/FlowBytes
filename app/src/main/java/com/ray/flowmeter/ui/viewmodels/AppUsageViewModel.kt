@@ -3,20 +3,20 @@ package com.ray.flowmeter.ui.viewmodels
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
 import android.content.Context
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.net.NetworkCapabilities
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ray.flowmeter.R
+import com.ray.flowmeter.data.FlowMeterDatabase
+import com.ray.flowmeter.data.UidResolver
 import com.ray.flowmeter.data.UserPreferencesRepository
+import com.ray.flowmeter.data.usageDayOf
+import com.ray.flowmeter.data.usageDayStartMillis
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -95,7 +95,7 @@ class AppUsageViewModel(
         }.toList()
     }
 
-    private val iconCache = mutableMapOf<String, ImageBitmap?>()
+    private val uidResolver = UidResolver(applicationContext)
 
     var globalWifiDown by mutableLongStateOf(0L)
     var globalWifiUp by mutableLongStateOf(0L)
@@ -127,6 +127,24 @@ class AppUsageViewModel(
                 val now = System.currentTimeMillis()
 
                 when (savedTime) {
+                    "year" -> {
+                        val cal = Calendar.getInstance()
+                        cal.set(Calendar.DAY_OF_YEAR, 1)
+                        cal.set(Calendar.HOUR_OF_DAY, resetHour)
+                        cal.set(Calendar.MINUTE, resetMinute)
+                        cal.set(Calendar.SECOND, 0)
+                        cal.set(Calendar.MILLISECOND, 0)
+                        start = cal.timeInMillis
+                        end = now
+                        currentViewDate = Calendar.getInstance()
+                        selectedDateString = ""
+                    }
+                    "total" -> {
+                        start = resolveEternityStart(resetHour, resetMinute, now)
+                        end = now
+                        currentViewDate = Calendar.getInstance()
+                        selectedDateString = ""
+                    }
                     "month" -> {
                         val cal = Calendar.getInstance()
                         val clampedDay = monthlyResetDay.coerceAtMost(cal.getActualMaximum(Calendar.DAY_OF_MONTH))
@@ -218,6 +236,24 @@ class AppUsageViewModel(
             val end: Long
 
             when (filter) {
+                "year" -> {
+                    val cal = Calendar.getInstance()
+                    cal.set(Calendar.DAY_OF_YEAR, 1)
+                    cal.set(Calendar.HOUR_OF_DAY, resetHour)
+                    cal.set(Calendar.MINUTE, resetMinute)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                    start = cal.timeInMillis
+                    end = now
+                    currentViewDate = Calendar.getInstance()
+                    selectedDateString = ""
+                }
+                "total" -> {
+                    start = resolveEternityStart(resetHour, resetMinute, now)
+                    end = now
+                    currentViewDate = Calendar.getInstance()
+                    selectedDateString = ""
+                }
                 "month" -> {
                     val cal = (currentViewDate.clone() as Calendar)
                     val clampedDay = monthlyResetDay.coerceAtMost(cal.getActualMaximum(Calendar.DAY_OF_MONTH))
@@ -461,170 +497,170 @@ class AppUsageViewModel(
         return name.replace(Regex("\\s+"), " ").trim()
     }
 
-    private data class ResolvedInfo(
-        val packageName: String,
+    private suspend fun resolveEternityStart(resetHour: Int, resetMinute: Int, now: Long): Long {
+        val dao = FlowMeterDatabase.getDatabase(applicationContext).dailyAppUsageDao()
+        val minDay = withContext(Dispatchers.IO) { dao.minEpochDay() }
+        return if (minDay != null) {
+            usageDayStartMillis(minDay, resetHour, resetMinute)
+        } else {
+            now - 89L * 24L * 60L * 60L * 1000L
+        }
+    }
+
+    private class UsageAccumulator(
+        val appId: String,
         val appName: String,
-        val icon: ImageBitmap?,
+        var icon: ImageBitmap?,
         val isSystem: Boolean,
-        val isProcess: Boolean = false,
-    )
-
-    private fun resolveUidToInfo(uid: Int, packageManager: PackageManager, systemIcon: ImageBitmap?): ResolvedInfo {
-        when (uid) {
-            -2, -4 -> return ResolvedInfo("removed_$uid", applicationContext.getString(R.string.label_removed_apps), null, isSystem = true, isProcess = true)
-            -3, -5 -> return ResolvedInfo("tethering_$uid", applicationContext.getString(R.string.label_tethering), null, isSystem = true, isProcess = true)
-            0 -> return ResolvedInfo("root_0", applicationContext.getString(R.string.label_root), systemIcon, isSystem = true, isProcess = true)
-            1000 -> return ResolvedInfo("android.system_$uid", applicationContext.getString(R.string.label_android_system), systemIcon, isSystem = true, isProcess = true)
-            1051, 1052 -> return ResolvedInfo("android.dns_$uid", applicationContext.getString(R.string.label_dns_resolver), systemIcon, isSystem = true, isProcess = true)
-            1020 -> return ResolvedInfo("android.mdns_$uid", applicationContext.getString(R.string.label_mdns_responder), systemIcon, isSystem = true, isProcess = true)
-            1013 -> return ResolvedInfo("android.media_$uid", applicationContext.getString(R.string.label_media_service), systemIcon, isSystem = true, isProcess = true)
-            1061, 2904 -> return ResolvedInfo("android.ota_$uid", applicationContext.getString(R.string.label_system_update), systemIcon, isSystem = true, isProcess = true)
-        }
-
-        val packages = try {
-            packageManager.getPackagesForUid(uid)
-        } catch (_: SecurityException) {
-            null
-        } catch (_: Exception) {
-            null
-        }
-
-        if (packages.isNullOrEmpty()) {
-            val systemName = try {
-                packageManager.getNameForUid(uid)
-            } catch (_: SecurityException) {
-                null
-            } catch (_: Exception) {
-                null
-            } ?: (applicationContext.getString(R.string.label_system_processes) + " ($uid)")
-            val icon = if (uid < 10000) systemIcon else null
-            return ResolvedInfo("uid_$uid", systemName, icon, isSystem = true, isProcess = true)
-        }
-
-        var isSystem = uid < 10000
-        if (!isSystem) {
-            var isUserApp = false
-            for (pkg in packages) {
-                try {
-                    val appInfo = packageManager.getApplicationInfo(pkg, 0)
-                    val isSystemPkg = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                    val isUpdatedSystem = (appInfo.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                    val hasLaunchIntent = packageManager.getLaunchIntentForPackage(pkg) != null
-
-                    if (!isSystemPkg || isUpdatedSystem || hasLaunchIntent) {
-                        isUserApp = true
-                        break
-                    }
-                } catch (_: Exception) {}
-            }
-            isSystem = !isUserApp
-        }
-
-        for (pkg in packages) {
-            val info = try {
-                val appInfo = packageManager.getApplicationInfo(pkg, 0)
-                val name = packageManager.getApplicationLabel(appInfo).toString()
-                
-                val icon = synchronized(iconCache) {
-                    iconCache.getOrPut(pkg) {
-                        packageManager.getApplicationIcon(appInfo).toBitmap(width = 96, height = 96).asImageBitmap()
-                    }
-                }
-
-                ResolvedInfo("${pkg}_$uid", name, icon, isSystem)
-            } catch (_: Exception) {
-                null
-            }
-            info?.let { return it }
-        }
-
-        return ResolvedInfo("${packages[0]}_$uid", packages[0], if (uid < 10000) systemIcon else null, isSystem)
+        val isProcess: Boolean,
+    ) {
+        var wifiRx = 0L
+        var wifiTx = 0L
+        var cellRx = 0L
+        var cellTx = 0L
     }
 
     private suspend fun getAppUsageList(startTime: Long, endTime: Long): List<AppUsageInfo> = withContext(Dispatchers.IO) {
-        val networkStatsManager = applicationContext.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
-        val packageManager = applicationContext.packageManager
+        val resetHour = repository.resetTimeHour.first()
+        val resetMinute = repository.resetTimeMinute.first()
+        val dao = FlowMeterDatabase.getDatabase(applicationContext).dailyAppUsageDao()
+        val lastSnapshottedDay = dao.maxEpochDay()
 
-        val wifiDownMap = mutableMapOf<Int, Long>()
-        val wifiUpMap = mutableMapOf<Int, Long>()
-        val cellDownMap = mutableMapOf<Int, Long>()
-        val cellUpMap = mutableMapOf<Int, Long>()
+        val accumulators = LinkedHashMap<String, UsageAccumulator>()
 
-        coroutineScope {
-            val wifiJob = async {
-                queryDetailedUsage(networkStatsManager, NetworkCapabilities.TRANSPORT_WIFI, startTime, endTime, wifiDownMap, wifiUpMap)
+        fun accumulate(
+            appId: String,
+            appName: String,
+            icon: ImageBitmap?,
+            isSystem: Boolean,
+            isProcess: Boolean,
+            wifiRx: Long,
+            wifiTx: Long,
+            cellRx: Long,
+            cellTx: Long,
+        ) {
+            val acc = accumulators.getOrPut(appId) {
+                UsageAccumulator(appId, cleanAppName(appName), icon, isSystem, isProcess)
             }
-            val cellJob = async {
-                queryDetailedUsage(networkStatsManager, NetworkCapabilities.TRANSPORT_CELLULAR, startTime, endTime, cellDownMap, cellUpMap)
+            if (acc.icon == null && icon != null) {
+                acc.icon = icon
             }
-            wifiJob.await()
-            cellJob.await()
+            acc.wifiRx += wifiRx
+            acc.wifiTx += wifiTx
+            acc.cellRx += cellRx
+            acc.cellTx += cellTx
         }
 
-        val allUids = (wifiDownMap.keys + wifiUpMap.keys + cellDownMap.keys + cellUpMap.keys).toSet()
-
-        val systemIcon = try {
-            val appInfo = packageManager.getApplicationInfo("android", 0)
-            synchronized(iconCache) {
-                iconCache.getOrPut("android") {
-                    packageManager.getApplicationIcon(appInfo).toBitmap(width = 96, height = 96).asImageBitmap()
+        // Snapshotted days that are completely contained in [startTime, endTime).
+        if (lastSnapshottedDay != null) {
+            var firstHistoryDay = usageDayOf(startTime, resetHour, resetMinute)
+            if (usageDayStartMillis(firstHistoryDay, resetHour, resetMinute) < startTime) {
+                firstHistoryDay += 1
+            }
+            val lastCoveredDay = usageDayOf(endTime - 1, resetHour, resetMinute)
+            val lastHistoryDay = minOf(lastSnapshottedDay, lastCoveredDay)
+            if (firstHistoryDay <= lastHistoryDay) {
+                dao.getRange(firstHistoryDay, lastHistoryDay).forEach { row ->
+                    accumulate(
+                        appId = row.packageName,
+                        appName = row.appName,
+                        icon = null,
+                        isSystem = row.isSystem,
+                        isProcess = row.isProcess,
+                        wifiRx = row.wifiRx,
+                        wifiTx = row.wifiTx,
+                        cellRx = row.cellRx,
+                        cellTx = row.cellTx,
+                    )
                 }
             }
-        } catch (_: Exception) {
-            null
         }
 
-        val resolvedInfos = coroutineScope {
-            allUids.map { uid ->
-                async { uid to resolveUidToInfo(uid, packageManager, systemIcon) }
-            }.awaitAll().toMap()
+        // Live NetworkStatsManager data for the part of the range not covered by snapshots.
+        val historyCoveredUntil = if (lastSnapshottedDay != null) {
+            usageDayStartMillis(lastSnapshottedDay + 1, resetHour, resetMinute)
+        } else {
+            startTime
+        }
+        val liveStart = maxOf(startTime, historyCoveredUntil)
+
+        if (liveStart < endTime) {
+            val networkStatsManager = applicationContext.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+
+            val wifiDownMap = mutableMapOf<Int, Long>()
+            val wifiUpMap = mutableMapOf<Int, Long>()
+            val cellDownMap = mutableMapOf<Int, Long>()
+            val cellUpMap = mutableMapOf<Int, Long>()
+
+            coroutineScope {
+                val wifiJob = async {
+                    queryDetailedUsage(networkStatsManager, NetworkCapabilities.TRANSPORT_WIFI, liveStart, endTime, wifiDownMap, wifiUpMap)
+                }
+                val cellJob = async {
+                    queryDetailedUsage(networkStatsManager, NetworkCapabilities.TRANSPORT_CELLULAR, liveStart, endTime, cellDownMap, cellUpMap)
+                }
+                wifiJob.await()
+                cellJob.await()
+            }
+
+            val allUids = (wifiDownMap.keys + wifiUpMap.keys + cellDownMap.keys + cellUpMap.keys).toSet()
+            val resolvedInfos = coroutineScope {
+                allUids.map { uid ->
+                    async { uid to uidResolver.resolve(uid) }
+                }.awaitAll().toMap()
+            }
+
+            allUids.forEach { uid ->
+                val info = resolvedInfos[uid] ?: return@forEach
+                accumulate(
+                    appId = info.packageName,
+                    appName = info.appName,
+                    icon = info.icon,
+                    isSystem = info.isSystem,
+                    isProcess = info.isProcess,
+                    wifiRx = wifiDownMap[uid] ?: 0L,
+                    wifiTx = wifiUpMap[uid] ?: 0L,
+                    cellRx = cellDownMap[uid] ?: 0L,
+                    cellTx = cellUpMap[uid] ?: 0L,
+                )
+            }
         }
 
+        val systemIcon = uidResolver.systemIcon()
         val systemApps = mutableListOf<AppUsageInfo>()
         val systemProcesses = mutableListOf<AppUsageInfo>()
         val userList = mutableListOf<AppUsageInfo>()
 
-        allUids.forEach { uid ->
-            val wifiDown = wifiDownMap[uid] ?: 0L
-            val wifiUp = wifiUpMap[uid] ?: 0L
-            val cellDown = cellDownMap[uid] ?: 0L
-            val cellUp = cellUpMap[uid] ?: 0L
-
-            val totalDownForApp = wifiDown + cellDown
-            val totalUpForApp = wifiUp + cellUp
-
-            val totalWifi = wifiDown + wifiUp
-            val totalCell = cellDown + cellUp
+        accumulators.values.forEach { acc ->
+            val totalWifi = acc.wifiRx + acc.wifiTx
+            val totalCell = acc.cellRx + acc.cellTx
             val absoluteTotal = totalWifi + totalCell
+            if (absoluteTotal <= 0L) return@forEach
 
-            if (absoluteTotal > 0) {
-                val info = resolvedInfos[uid] ?: return@forEach
+            val appUsage = AppUsageInfo(
+                packageName = acc.appId,
+                appName = acc.appName,
+                iconBitmap = acc.icon ?: uidResolver.iconForAppId(acc.appId, acc.isSystem),
+                totalUsage = absoluteTotal,
+                downUsage = acc.wifiRx + acc.cellRx,
+                upUsage = acc.wifiTx + acc.cellTx,
+                wifiUsage = totalWifi,
+                cellUsage = totalCell,
+                wifiDown = acc.wifiRx,
+                wifiUp = acc.wifiTx,
+                cellDown = acc.cellRx,
+                cellUp = acc.cellTx,
+                isSystemGroup = false,
+            )
 
-                val appUsage = AppUsageInfo(
-                    packageName = info.packageName,
-                    appName = cleanAppName(info.appName),
-                    iconBitmap = info.icon,
-                    totalUsage = absoluteTotal,
-                    downUsage = totalDownForApp,
-                    upUsage = totalUpForApp,
-                    wifiUsage = totalWifi,
-                    cellUsage = totalCell,
-                    wifiDown = wifiDown,
-                    wifiUp = wifiUp,
-                    cellDown = cellDown,
-                    cellUp = cellUp,
-                    isSystemGroup = false,
-                )
-                
-                if (info.isSystem) {
-                    if (info.isProcess) {
-                        systemProcesses.add(appUsage)
-                    } else {
-                        systemApps.add(appUsage)
-                    }
+            if (acc.isSystem) {
+                if (acc.isProcess) {
+                    systemProcesses.add(appUsage)
                 } else {
-                    userList.add(appUsage)
+                    systemApps.add(appUsage)
                 }
+            } else {
+                userList.add(appUsage)
             }
         }
 
@@ -634,11 +670,6 @@ class AppUsageViewModel(
         if (systemProcesses.isNotEmpty()) {
             val totalProcessUsage = systemProcesses.sumOf { it.totalUsage }
             if (totalProcessUsage > 0) {
-                val systemIcon = try {
-                    val appInfo = packageManager.getApplicationInfo("android", 0)
-                    packageManager.getApplicationIcon(appInfo).toBitmap(width = 96, height = 96).asImageBitmap()
-                } catch (_: Exception) { null }
-
                 val processGroup = AppUsageInfo(
                     packageName = "system_processes_group",
                     appName = applicationContext.getString(R.string.label_system_processes),
@@ -662,11 +693,6 @@ class AppUsageViewModel(
 
         val totalSystemUsage = finalSystemList.sumOf { it.totalUsage }
         if (totalSystemUsage > 0) {
-            val systemIcon = try {
-                val appInfo = packageManager.getApplicationInfo("android", 0)
-                packageManager.getApplicationIcon(appInfo).toBitmap(width = 96, height = 96).asImageBitmap()
-            } catch (_: Exception) { null }
-
             val systemGroup = AppUsageInfo(
                 packageName = "system_group",
                 appName = applicationContext.getString(R.string.label_system_apps),
@@ -685,10 +711,10 @@ class AppUsageViewModel(
             userList.add(systemGroup)
         }
 
-        val sumWifiDown = wifiDownMap.values.sum()
-        val sumWifiUp = wifiUpMap.values.sum()
-        val sumCellDown = cellDownMap.values.sum()
-        val sumCellUp = cellUpMap.values.sum()
+        val sumWifiDown = accumulators.values.sumOf { it.wifiRx }
+        val sumWifiUp = accumulators.values.sumOf { it.wifiTx }
+        val sumCellDown = accumulators.values.sumOf { it.cellRx }
+        val sumCellUp = accumulators.values.sumOf { it.cellTx }
 
         withContext(Dispatchers.Main) {
             globalWifiDown = sumWifiDown
